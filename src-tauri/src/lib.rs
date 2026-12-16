@@ -160,6 +160,20 @@ fn write_md(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content).map_err(|e| format!("Failed to write {path}: {e}"))
 }
 
+/// Create an empty file. Fails if `path` already exists, so nothing is overwritten.
+#[tauri::command]
+fn create_md(path: String) -> Result<(), String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map(|_| ())
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => "檔案已存在，換個檔名吧".to_string(),
+            _ => format!("Failed to create {path}: {e}"),
+        })
+}
+
 /// Begin watching `path`; emits `md-changed` whenever the file is modified.
 /// We watch the *parent directory* (non-recursive) because many editors save
 /// by replacing the file, which breaks a watch placed directly on the file.
@@ -215,6 +229,7 @@ pub fn run() {
             start_zoom,
             read_md,
             write_md,
+            create_md,
             list_dir,
             open_new_window,
             watch_file
