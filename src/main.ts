@@ -533,17 +533,28 @@ function toggleEdit(): void {
   setEditMode(!editMode);
 }
 
-async function save(): Promise<void> {
-  if (!currentPath || !dirty) return;
+// Returns false when unsaved edits could not be written, so callers must not
+// discard the buffer.
+async function save(): Promise<boolean> {
+  if (!dirty) return true;
+  if (!currentPath) {
+    toast("沒有開啟的檔案，無法儲存");
+    return false;
+  }
+  // Snapshot: typing while the write is in flight must stay marked as unsaved.
+  const text = editor.value;
   try {
     // Ignore the watcher event our own write is about to trigger.
     suppressReloadUntil = Date.now() + 1000;
-    await invoke("write_md", { path: currentPath, content: editor.value });
-    currentText = editor.value;
-    dirty = false;
+    await invoke("write_md", { path: currentPath, content: text });
+    currentText = text;
+    dirty = editor.value !== text;
     setTitle();
+    return true;
   } catch (e) {
     console.error("save failed", e);
+    toast(`儲存失敗: ${String(e)}`);
+    return false;
   }
 }
 
@@ -738,9 +749,10 @@ function finishClose(): void {
 (document.getElementById("modal-save") as HTMLButtonElement).addEventListener(
   "click",
   async () => {
-    await save();
+    const saved = await save();
     hideCloseModal();
-    finishClose();
+    // On failure stay on the document so the edits are not lost.
+    if (saved) finishClose();
   },
 );
 
@@ -1055,7 +1067,7 @@ async function openViaDialog(): Promise<void> {
     multiple: false,
     filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
   });
-  if (typeof selected === "string") await openFile(selected);
+  if (typeof selected === "string") await requestOpen(selected);
 }
 openBtn.addEventListener("click", () => void openViaDialog());
 // Delegated so the empty-state links keep working after goHome() rebuilds them.
@@ -1104,7 +1116,7 @@ function renderRecents(): void {
     a.append(name, full);
     a.addEventListener("click", (ev) => {
       ev.preventDefault();
-      void openFile(p);
+      void requestOpen(p);
     });
     host.appendChild(a);
   });
@@ -1247,15 +1259,20 @@ async function renderFiles(dir: string | null): Promise<void> {
   }
 }
 
-function switchToFile(path: string): void {
-  if (path === currentPath) return;
-  if (dirty) {
+// Every user- or OS-initiated open goes through here, because openFile()
+// replaces the editor buffer without asking.
+async function requestOpen(path: string): Promise<void> {
+  if (!dirty) {
+    await openFile(path);
+  } else if (path !== currentPath) {
     closeAction = "switch";
     pendingSwitchPath = path;
     showCloseModal();
-  } else {
-    void openFile(path);
   }
+}
+
+function switchToFile(path: string): void {
+  if (path !== currentPath) void requestOpen(path);
 }
 
 function toggleFiles(): void {
@@ -1715,17 +1732,17 @@ async function init(): Promise<void> {
   // Remember/restore the window size (see setupWindowSize).
   await setupWindowSize();
 
-  // Hot reload when the watched file changes on disk. Skip while editing or
-  // when the change came from our own save.
+  // Hot reload when the watched file changes on disk. Skip while editing, while
+  // there are unsaved edits, or when the change came from our own save.
   await listen<string>("md-changed", () => {
-    if (currentPath && !editMode && Date.now() > suppressReloadUntil) {
+    if (currentPath && !editMode && !dirty && Date.now() > suppressReloadUntil) {
       void openFile(currentPath, false, true);
     }
   });
 
   // macOS delivers file-association opens at runtime.
   await listen<string>("open-file", (ev) => {
-    void openFile(ev.payload);
+    void requestOpen(ev.payload);
   });
 
   // Drag-and-drop a .md file onto the window.
@@ -1733,7 +1750,7 @@ async function init(): Promise<void> {
     if (ev.payload.type === "drop") {
       const file = ev.payload.paths.find((p) => /\.(md|markdown)$/i.test(p));
       if (file) {
-        void openFile(file);
+        void requestOpen(file);
       }
     }
   });
