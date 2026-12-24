@@ -1220,6 +1220,10 @@ async function renderFiles(dir: string | null): Promise<void> {
   });
   filesPanel.appendChild(pathInput);
 
+  filesPanel.appendChild(
+    fileRow("新增檔案…", "➕", () => showNewFileModal(listing.dir)),
+  );
+
   if (listing.parent) {
     filesPanel.appendChild(
       fileRow("..", "📁", () => void renderFiles(listing.parent), {
@@ -1345,6 +1349,85 @@ document.querySelectorAll<HTMLElement>(".splitter").forEach((sp) => {
     sp.addEventListener("pointerup", onUp);
     sp.addEventListener("pointercancel", onUp);
   });
+});
+
+// ---------- New file dialog ----------
+const newFileModal = document.getElementById("newfile-modal") as HTMLElement;
+const newFileDirEl = document.getElementById("newfile-dir") as HTMLElement;
+const newFileInput = document.getElementById("newfile-input") as HTMLInputElement;
+let newFileDir: string | null = null;
+
+function joinPath(dir: string, name: string): string {
+  const sep = dir.includes("\\") ? "\\" : "/";
+  return dir.endsWith(sep) ? `${dir}${name}` : `${dir}${sep}${name}`;
+}
+
+function showNewFileModal(dir: string): void {
+  newFileDir = dir;
+  newFileDirEl.textContent = dir;
+  newFileInput.value = "untitled.md";
+  newFileModal.hidden = false;
+  newFileInput.focus();
+  // Pre-select the stem so typing a name keeps the ".md" suffix intact.
+  newFileInput.setSelectionRange(0, "untitled".length);
+}
+function hideNewFileModal(): void {
+  newFileModal.hidden = true;
+  newFileDir = null;
+}
+async function confirmNewFile(): Promise<void> {
+  if (!newFileDir) return;
+  let name = newFileInput.value.trim();
+  if (!name) {
+    toast("請輸入檔名");
+    return;
+  }
+  // Reject what Windows can't store in a name. ":" matters most: "a:b.md" would
+  // silently write to a hidden NTFS stream of a file called "a".
+  if (/[\\/:*?"<>|]/.test(name)) {
+    toast("檔名不能包含 \\ / : * ? \" < > |");
+    return;
+  }
+  // The file panel only lists Markdown files.
+  if (!/\.(md|markdown)$/i.test(name)) name += ".md";
+  // A bare ".md" has no extension to list_dir, so the panel would never show it.
+  if (/^\.(md|markdown)$/i.test(name)) {
+    toast("請輸入檔名");
+    return;
+  }
+  const dir = newFileDir;
+  const full = joinPath(dir, name);
+  try {
+    await invoke("create_md", { path: full });
+    hideNewFileModal();
+    if (dirty) {
+      await renderFiles(dir);
+      switchToFile(full); // asks about unsaved changes; already in edit mode
+      return;
+    }
+    await openFile(full);
+    setEditMode(true);
+  } catch (e) {
+    toast(String(e));
+  }
+}
+(document.getElementById("newfile-create") as HTMLButtonElement).addEventListener(
+  "click",
+  () => void confirmNewFile(),
+);
+(document.getElementById("newfile-cancel") as HTMLButtonElement).addEventListener(
+  "click",
+  hideNewFileModal,
+);
+newFileInput.addEventListener("keydown", (ev) => {
+  if (ev.isComposing) return; // Enter/Esc belong to the input method
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    void confirmNewFile();
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    hideNewFileModal();
+  }
 });
 
 // ---------- Mermaid diagram lightbox (click to zoom/pan) ----------
@@ -1519,6 +1602,8 @@ window.addEventListener("keydown", (ev) => {
     closeSettings();
   } else if (ev.key === "Escape" && !findBar.hidden) {
     closeFind();
+  } else if (ev.key === "Escape" && !newFileModal.hidden) {
+    hideNewFileModal();
   }
 });
 
