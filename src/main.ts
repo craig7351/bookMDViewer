@@ -1624,8 +1624,47 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 
-// Open external links in the user's default browser instead of navigating
-// the webview away from the document.
+// Resolve a relative link against the folder of the current file.
+function resolveLink(baseFile: string, link: string): string {
+  const sep = baseFile.includes("\\") ? "\\" : "/";
+  const parts = baseFile.split(/[\\/]/).slice(0, -1);
+  // A leading slash means the root of the current drive / filesystem.
+  if (/^[\\/]/.test(link)) parts.length = 1;
+  for (const seg of link.split(/[\\/]/)) {
+    if (seg === "..") {
+      if (parts.length > 1) parts.pop();
+    } else if (seg && seg !== ".") {
+      parts.push(seg);
+    }
+  }
+  return parts.join(sep);
+}
+
+async function openLinkedFile(href: string): Promise<void> {
+  if (!currentPath) return;
+  let link = href.split(/[?#]/)[0];
+  try {
+    link = decodeURIComponent(link); // markdown-it percent-encodes non-ASCII
+  } catch {
+    /* a literal "%" in the file name */
+  }
+  if (!/\.(md|markdown)$/i.test(link)) {
+    toast("只能開啟 Markdown 檔案的連結");
+    return;
+  }
+  const target = resolveLink(currentPath, link);
+  try {
+    // openFile() would replace the document with the error, so check first.
+    await invoke("read_md", { path: target });
+  } catch (e) {
+    toast(String(e));
+    return;
+  }
+  await requestOpen(target);
+}
+
+// Open external links in the user's default browser, and relative Markdown
+// links in the viewer, instead of navigating the webview away from the document.
 content.addEventListener("click", (ev) => {
   const anchor = (ev.target as HTMLElement).closest("a");
   if (anchor) {
@@ -1633,6 +1672,9 @@ content.addEventListener("click", (ev) => {
     if (/^https?:\/\//i.test(href)) {
       ev.preventDefault();
       void openUrl(href);
+    } else if (href && !href.startsWith("#") && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) {
+      ev.preventDefault();
+      void openLinkedFile(href);
     }
   }
 });
@@ -1718,6 +1760,8 @@ async function setupWindowSize(): Promise<void> {
 
   // On regaining focus (e.g. switching back to this Space), restore the saved
   // size and briefly suppress saving so the OS resize can't overwrite it.
+  // macOS only: elsewhere setSize() would just un-maximize the window.
+  if (!navigator.userAgent.includes("Mac")) return;
   await appWindow.onFocusChanged(({ payload: focused }) => {
     if (!focused) return;
     void refreshMonitorWidth();
