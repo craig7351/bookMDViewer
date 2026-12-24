@@ -533,17 +533,28 @@ function toggleEdit(): void {
   setEditMode(!editMode);
 }
 
-async function save(): Promise<void> {
-  if (!currentPath || !dirty) return;
+// Returns false when unsaved edits could not be written, so callers must not
+// discard the buffer.
+async function save(): Promise<boolean> {
+  if (!dirty) return true;
+  if (!currentPath) {
+    toast("沒有開啟的檔案，無法儲存");
+    return false;
+  }
+  // Snapshot: typing while the write is in flight must stay marked as unsaved.
+  const text = editor.value;
   try {
     // Ignore the watcher event our own write is about to trigger.
     suppressReloadUntil = Date.now() + 1000;
-    await invoke("write_md", { path: currentPath, content: editor.value });
-    currentText = editor.value;
-    dirty = false;
+    await invoke("write_md", { path: currentPath, content: text });
+    currentText = text;
+    dirty = editor.value !== text;
     setTitle();
+    return true;
   } catch (e) {
     console.error("save failed", e);
+    toast(`儲存失敗: ${String(e)}`);
+    return false;
   }
 }
 
@@ -738,9 +749,10 @@ function finishClose(): void {
 (document.getElementById("modal-save") as HTMLButtonElement).addEventListener(
   "click",
   async () => {
-    await save();
+    const saved = await save();
     hideCloseModal();
-    finishClose();
+    // On failure stay on the document so the edits are not lost.
+    if (saved) finishClose();
   },
 );
 
