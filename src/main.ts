@@ -1382,12 +1382,19 @@ async function confirmNewFile(): Promise<void> {
     toast("請輸入檔名");
     return;
   }
-  if (/[\\/]/.test(name)) {
-    toast("檔名不能包含路徑符號");
+  // Reject what Windows can't store in a name. ":" matters most: "a:b.md" would
+  // silently write to a hidden NTFS stream of a file called "a".
+  if (/[\\/:*?"<>|]/.test(name)) {
+    toast("檔名不能包含 \\ / : * ? \" < > |");
     return;
   }
   // The file panel only lists Markdown files.
   if (!/\.(md|markdown)$/i.test(name)) name += ".md";
+  // A bare ".md" has no extension to list_dir, so the panel would never show it.
+  if (/^\.(md|markdown)$/i.test(name)) {
+    toast("請輸入檔名");
+    return;
+  }
   const dir = newFileDir;
   const full = joinPath(dir, name);
   try {
